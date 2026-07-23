@@ -2,7 +2,9 @@
 
 A TypeScript client for the [Plunk HTTP API](https://docs.useplunk.com/api-reference/).
 
-Automatically handles the conversion of response data to the correct format.
+Targets the legacy Plunk API at `https://api.useplunk.com` (`/v1/*` routes). Self-hosted instances using the same API shape are also supported.
+
+Automatically parses JSON-encoded contact `data` fields in responses.
 
 ## Requirements
 
@@ -21,10 +23,16 @@ npm install @uninspired/plunk-client
 ```ts
 import { PlunkApiClient } from "@uninspired/plunk-client";
 
-const PLUNK_BASE_URL = "https://api.useplunk.com"; // Can be changed for self-hosted Plunk
-const PLUNK_API_KEY = "your-api-key"; // Use your API secret key here
+const PLUNK_BASE_URL = "https://api.useplunk.com";
+const PLUNK_API_KEY = "sk_your_secret_key";
 
 const plunkApiClient = new PlunkApiClient(PLUNK_BASE_URL, PLUNK_API_KEY);
+```
+
+For `trackEvent`, you can also use a public key (`pk_*`) instead of your secret key:
+
+```ts
+const trackClient = new PlunkApiClient(PLUNK_BASE_URL, "pk_your_public_key");
 ```
 
 ### Automations
@@ -33,7 +41,7 @@ const plunkApiClient = new PlunkApiClient(PLUNK_BASE_URL, PLUNK_API_KEY);
 
 ```ts
 const res = await plunkApiClient.trackEvent({
-  event: "[EVENT_ID]",
+  event: "signed_up",
   email: "user@example.com",
   subscribed: true,
   data: {
@@ -64,9 +72,14 @@ const res = await plunkApiClient.sendEmail({
   },
   attachments: [attachment],
 });
+
+// Recipient address is on the nested contact object
+const recipient = res.emails[0]?.contact.email;
 ```
 
 ### Campaigns
+
+Campaign `style` accepts `"PLUNK"` or `"HTML"`. `"PLUNK"` is sent to the API as `"SANS"`.
 
 #### Create a campaign
 
@@ -82,7 +95,7 @@ const res = await plunkApiClient.createCampaign({
 #### Send a campaign
 
 ```ts
-const res = await plunkApiClient.sendCampaign("[CAMPAIGN_ID]", {
+await plunkApiClient.sendCampaign("[CAMPAIGN_ID]", {
   live: true, // Should the campaign be sent to the recipients
   delay: 5, // in minutes
 });
@@ -182,6 +195,7 @@ interface ContactData {
 
 const res = await plunkApiClient.updateContact<ContactData>({
   id: "[CONTACT_ID]",
+  subscribed: true,
   data: { foo: "bar" },
 });
 ```
@@ -189,8 +203,34 @@ const res = await plunkApiClient.updateContact<ContactData>({
 #### Delete a contact
 
 ```ts
-const res = await plunkApiClient.deleteContact("[CONTACT_ID]");
+const res = await plunkApiClient.deleteContact({ id: "[CONTACT_ID]" });
 ```
+
+## Development
+
+### Scripts
+
+```bash
+bun run build      # Build ESM, CJS, and type declarations
+bun run typecheck  # Type-check src and tests
+bun test           # Run integration tests against the live API
+```
+
+### Integration tests
+
+Tests run against the real Plunk API. Copy `.env.example` to `.env` and fill in your credentials:
+
+```bash
+cp .env.example .env
+```
+
+| Variable | Description |
+| --- | --- |
+| `PLUNK_SECRET_KEY` | Secret API key (`sk_*`) for most endpoints |
+| `PLUNK_PUBLIC_KEY` | Public API key (`pk_*`) for `trackEvent` tests |
+| `PLUNK_BASE_URL` | API base URL (`https://api.useplunk.com`) |
+| `PLUNK_TEST_EMAIL` | Inbox used for send/track tests |
+| `PLUNK_TEST_FROM` | Verified sender address for email tests |
 
 ## Features
 
@@ -219,7 +259,7 @@ interface ContactData {
 }
 
 const res = await plunkApiClient.trackEvent<ContactData>({
-  event: "[EVENT_ID]",
+  event: "signed_up",
   email: "user@example.com",
   data: {
     bar: "bar",

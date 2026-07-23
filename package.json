@@ -1,6 +1,6 @@
 {
   "name": "@uninspired/plunk-client",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "author": "Christoph Kolb <chris@uninspired.studio>",
   "license": "MIT",
   "private": false,
@@ -35,7 +35,9 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "bun run scripts/build.ts"
+    "build": "bun run scripts/build.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
   },
   "devDependencies": {
     "@types/bun": "latest"

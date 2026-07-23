@@ -48,12 +48,19 @@ export interface SendEmailRes {
   timestamp: string;
 }
 
+export type CampaignStyle = "PLUNK" | "HTML";
+export type CampaignStyleApi = "SANS" | "SERIF" | "HTML";
+
 export interface CreateCampaignReq {
   subject: string;
   body: string;
   recipients: string[];
-  style: "PLUNK" | "HTML";
+  style?: CampaignStyle;
 }
+
+export type CreateCampaignPayload = Omit<CreateCampaignReq, "style"> & {
+  style: CampaignStyleApi;
+};
 
 export interface CreateCampaignRes {
   id: string;
@@ -61,7 +68,7 @@ export interface CreateCampaignRes {
   body: string;
   status: "DRAFT" | "SENDING";
   delivered: null;
-  style: "PLUNK" | "HTML";
+  style: CampaignStyle;
   projectId: string;
   createdAt: string;
   updatedAt: string;
@@ -81,15 +88,19 @@ export interface UpdateCampaignReq {
   subject: string;
   body: string;
   recipients: string[];
-  style?: "PLUNK" | "HTML";
+  style?: CampaignStyle;
 }
+
+export type UpdateCampaignPayload = Omit<UpdateCampaignReq, "style"> & {
+  style: CampaignStyleApi;
+};
 
 export interface UpdateCampaignRes {
   id: string;
   subject: string;
   body: string;
   status: "DRAFT" | "SENDING" | "DELIVERED";
-  style: "PLUNK" | "HTML";
+  style: CampaignStyle;
   projectId: string;
   createdAt: string;
   updatedAt: string;
@@ -105,7 +116,7 @@ export interface DeleteCampaignRes {
   body: string;
   status: "DRAFT" | "SENDING" | "DELIVERED";
   delivered: null;
-  style: "PLUNK" | "HTML";
+  style: CampaignStyle;
   projectId: string;
   createdAt: string;
   updatedAt: string;
