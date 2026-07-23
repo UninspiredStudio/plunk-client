@@ -1,293 +1,314 @@
+export const DEFAULT_BASE_URL = "https://next-api.useplunk.com";
+
+export interface PlunkClientOptions {
+  apiKey: string;
+  /** Used for `/v1/track` when the API requires a public key (`pk_*`). */
+  publicApiKey?: string;
+  baseUrl?: string;
+}
+
+export interface PublicEnvelope<T> {
+  success: boolean;
+  data: T;
+}
+
+export interface CursorPage<T> {
+  data: T[];
+  cursor: string | null;
+  hasMore: boolean;
+  total: number;
+}
+
+export interface PageBasedList<T> {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+// --- Shared primitives ---
+
+export interface RecipientWithName {
+  name?: string;
+  email: string;
+}
+
+export type Recipient =
+  | string
+  | RecipientWithName
+  | Array<string | RecipientWithName>;
+
+export interface SenderWithName {
+  name?: string;
+  email: string;
+}
+
+export type Sender = string | SenderWithName;
+
 export interface Attachment {
   filename: string;
-  content: string; // base64 encoded
+  content: string;
   contentType: string;
+  contentId?: string;
+  disposition?: "attachment" | "inline";
 }
 
-export interface EmailObject {
+export type AttachmentInput = File | Attachment;
+
+export interface PersistentDataValue {
+  value: unknown;
+  persistent: false;
+}
+
+export type DataFieldValue = unknown | PersistentDataValue | null;
+
+export type ContactData = Record<string, DataFieldValue>;
+
+// --- Resources ---
+
+export interface Contact<Data extends ContactData = ContactData> {
+  id: string;
   email: string;
-  contact: {
-    id: string;
-    email: string;
-  };
+  subscribed: boolean;
+  data: Data;
+  createdAt: string;
+  updatedAt: string;
 }
 
-export interface TrackEventReq<Data = any> {
+export interface ContactParsed<Data extends ContactData = ContactData>
+  extends Omit<Contact<Data>, "createdAt" | "updatedAt"> {
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ContactUpsertMeta {
+  isNew: boolean;
+  isUpdate: boolean;
+}
+
+export interface ContactUpsertRes<Data extends ContactData = ContactData>
+  extends Contact<Data> {
+  _meta: ContactUpsertMeta;
+}
+
+export interface ContactUpsertResParsed<Data extends ContactData = ContactData>
+  extends ContactParsed<Data> {
+  _meta: ContactUpsertMeta;
+}
+
+export type TemplateType = "TRANSACTIONAL" | "MARKETING";
+
+export interface Template {
+  id: string;
+  name: string;
+  subject: string;
+  body: string;
+  type: TemplateType;
+  createdAt: string;
+}
+
+export interface TemplateParsed extends Omit<Template, "createdAt"> {
+  createdAt: Date;
+}
+
+export type CampaignAudienceType = "ALL" | "SEGMENT" | "FILTERED";
+export type CampaignStatus = "DRAFT" | "SCHEDULED" | "SENDING" | "SENT";
+
+export interface Campaign {
+  id: string;
+  name: string;
+  subject: string;
+  status: CampaignStatus;
+  audienceType: CampaignAudienceType;
+  scheduledFor: string | null;
+}
+
+export interface CampaignParsed extends Omit<Campaign, "scheduledFor"> {
+  scheduledFor: Date | null;
+}
+
+export type SegmentType = "DYNAMIC" | "STATIC";
+
+export interface Segment {
+  id: string;
+  name: string;
+  type?: SegmentType;
+  condition?: Record<string, unknown>;
+  trackMembership: boolean;
+  memberCount: number;
+}
+
+// --- Public API: /v1/send ---
+
+export interface SendEmailReq<Data extends ContactData = ContactData> {
+  to: Recipient;
+  subject?: string;
+  body?: string;
+  template?: string;
+  from?: Sender;
+  /** @deprecated Prefer `from: { name, email }` */
+  name?: string;
+  subscribed?: boolean;
+  data?: Data;
+  headers?: Record<string, string>;
+  reply?: string;
+  attachments?: AttachmentInput[];
+  idempotencyKey?: string;
+}
+
+export interface SendEmailContactRef {
+  id: string;
+  email: string;
+}
+
+export interface SendEmailResult {
+  contact: SendEmailContactRef;
+  email: string;
+}
+
+export interface SendEmailRes {
+  emails: SendEmailResult[];
+  timestamp: string;
+}
+
+export interface SendEmailResParsed extends Omit<SendEmailRes, "timestamp"> {
+  timestamp: Date;
+}
+
+// --- Public API: /v1/track ---
+
+export interface TrackEventReq<Data extends ContactData = ContactData> {
+  email: string;
   event: string;
+  subscribed?: boolean;
+  data?: Data;
+  idempotencyKey?: string;
+}
+
+export interface TrackEventRes {
+  contact: string;
+  event: string;
+  timestamp: string;
+}
+
+export interface TrackEventResParsed extends Omit<TrackEventRes, "timestamp"> {
+  timestamp: Date;
+}
+
+// --- Public API: /v1/verify ---
+
+export interface VerifyEmailReq {
+  email: string;
+}
+
+export interface VerifyEmailRes {
+  email: string;
+  valid: boolean;
+  isDisposable: boolean;
+  isAlias: boolean;
+  isTypo: boolean;
+  isPlusAddressed: boolean;
+  isPersonalEmail: boolean;
+  domainExists: boolean;
+  hasWebsite: boolean;
+  hasMxRecords: boolean;
+  suggestedEmail?: string | null;
+  reasons: string[];
+}
+
+// --- Contacts ---
+
+export interface ListContactsParams {
+  limit?: number;
+  cursor?: string;
+  search?: string;
+}
+
+export interface CreateContactReq<Data extends ContactData = ContactData> {
   email: string;
   subscribed?: boolean;
   data?: Data;
 }
 
-export interface TrackEventRes {
-  success: boolean;
-  contact: string;
-  event: string;
-  timestamp: string;
+export interface UpdateContactReq<Data extends ContactData = ContactData> {
+  email?: string;
+  subscribed?: boolean;
+  data?: Data;
 }
 
-export interface SendEmailReq {
-  to: string;
+// --- Templates ---
+
+export interface ListTemplatesParams {
+  limit?: number;
+  cursor?: string;
+  type?: TemplateType;
+  search?: string;
+}
+
+export interface ListTemplatesRes {
+  data: Template[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface ListTemplatesResParsed
+  extends Omit<ListTemplatesRes, "data"> {
+  data: TemplateParsed[];
+}
+
+export interface CreateTemplateReq {
+  name: string;
   subject: string;
   body: string;
-  subscribed?: boolean;
-  name?: string;
+  type: TemplateType;
   from?: string;
-  reply?: string;
-  headers?: Record<string, string>;
-  attachments?: File[];
 }
 
-export interface SendEmailReqParsed extends Omit<SendEmailReq, "attachments"> {
-  attachments?: Attachment[];
+// --- Campaigns ---
+
+export interface ListCampaignsParams {
+  limit?: number;
+  cursor?: string;
+  status?: CampaignStatus;
 }
 
-export interface SendEmailRes {
-  success: boolean;
-  emails: EmailObject[];
-  timestamp: string;
+export interface ListCampaignsRes {
+  data: Campaign[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface ListCampaignsResParsed
+  extends Omit<ListCampaignsRes, "data"> {
+  data: CampaignParsed[];
 }
 
 export interface CreateCampaignReq {
+  name: string;
+  description?: string;
   subject: string;
   body: string;
-  recipients: string[];
-  style: "PLUNK" | "HTML";
-}
-
-export interface CreateCampaignRes {
-  id: string;
-  subject: string;
-  body: string;
-  status: "DRAFT" | "SENDING";
-  delivered: null;
-  style: "PLUNK" | "HTML";
-  projectId: string;
-  createdAt: string;
-  updatedAt: string;
+  from: string;
+  fromName?: string;
+  replyTo?: string;
+  audienceType: CampaignAudienceType;
+  segmentId?: string;
+  audienceFilter?: Record<string, unknown>;
 }
 
 export interface SendCampaignReq {
-  id: string;
-  live?: boolean;
-  delay?: number;
+  scheduledFor?: string | null;
 }
 
-// TODO: Get type from response
-export interface SendCampaignRes {}
+// --- Segments ---
 
-export interface UpdateCampaignReq {
-  id: string;
-  subject: string;
-  body: string;
-  recipients: string[];
-  style?: "PLUNK" | "HTML";
-}
-
-export interface UpdateCampaignRes {
-  id: string;
-  subject: string;
-  body: string;
-  status: "DRAFT" | "SENDING" | "DELIVERED";
-  style: "PLUNK" | "HTML";
-  projectId: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DeleteCampaignReq {
-  id: string;
-}
-
-export interface DeleteCampaignRes {
-  id: string;
-  subject: string;
-  body: string;
-  status: "DRAFT" | "SENDING" | "DELIVERED";
-  delivered: null;
-  style: "PLUNK" | "HTML";
-  projectId: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Action {}
-
-export interface Event {
-  id: string;
+export interface CreateSegmentReq {
   name: string;
-  templateId: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Trigger {
-  id: string;
-  contactId: string;
-  eventId: string;
-  actionId: string | null;
-  createdAt: string;
-  updatedAt: string;
-  event: Event;
-  action: Action | null;
-}
-
-export interface ContactEmail {
-  id: string;
-  messageId: string;
-  subject: string;
-  status: "OPENED" | "BOUNCED" | "COMPLAINT";
-  projectId: string;
-  actionId: string | null;
-  campaignId: string | null;
-  contactId: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface GetContactByIdRes {
-  id: string;
-  email: string;
-  subscribed: boolean;
-  data: string;
-  projectId: string;
-  createdAt: string;
-  updatedAt: string;
-  triggers: Trigger[];
-  emails: ContactEmail[];
-}
-
-export interface GetContactByIdResParsed<Data = any>
-  extends Omit<GetContactByIdRes, "data"> {
-  data: Data;
-}
-
-export interface GetAllContactsContact {
-  id: string;
-  email: string;
-  subscribed: boolean;
-  data: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface GetAllContactsContactParsed<Data = any>
-  extends Omit<GetAllContactsContact, "data"> {
-  data: Data;
-}
-
-export type GetAllContactsRes = GetAllContactsContact[];
-
-export type GetAllContactsResParsed<Data = any> =
-  GetAllContactsContactParsed<Data>[];
-
-export interface GetNumberOfContactsRes {
-  count: number;
-}
-
-export interface CreateContactReq<Data = any> {
-  email: string;
-  subscribed: boolean;
-  data: Data;
-}
-
-export interface CreateContactRes {
-  success: boolean;
-  id: string;
-  email: string;
-  subscribed: boolean;
-  data: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CreateContactResParsed<Data = any>
-  extends Omit<CreateContactRes, "data"> {
-  data: Data;
-}
-
-export interface SubscribeContactReqId {
-  id: string;
-}
-
-export interface SubscribeContactReqEmail {
-  email: string;
-}
-
-export type SubscribeContactReq =
-  | SubscribeContactReqId
-  | SubscribeContactReqEmail;
-
-export interface SubscribeContactRes {
-  success: boolean;
-  contact: string;
-  subscribed: boolean;
-}
-
-export interface UnsubscribeContactReqId {
-  id: string;
-}
-
-export interface UnsubscribeContactReqEmail {
-  email: string;
-}
-
-export type UnsubscribeContactReq =
-  | UnsubscribeContactReqId
-  | UnsubscribeContactReqEmail;
-
-export interface UnsubscribeContactRes {
-  success: boolean;
-  contact: string;
-  subscribed: boolean;
-}
-
-export interface UpdateContactReqId {
-  id: string;
-}
-
-export interface UpdateContactReqEmail {
-  email: string;
-}
-
-export type UpdateContactReq<Data = any> = (
-  | UpdateContactReqId
-  | UpdateContactReqEmail
-) & {
-  subscribed: boolean;
-  data: Data;
-};
-
-export interface UpdateContactRes {
-  success: boolean;
-  id: string;
-  email: string;
-  subscribed: boolean;
-  data: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface UpdateContactResParsed<Data = any>
-  extends Omit<UpdateContactRes, "data"> {
-  data: Data;
-}
-
-export interface DeleteContactReq {
-  id: string;
-}
-
-export interface DeleteContactRes {
-  success: boolean;
-  id: string;
-  email: string;
-  subscribed: boolean;
-  data: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DeleteContactResParsed<Data = any>
-  extends Omit<DeleteContactRes, "data"> {
-  data: Data;
+  type: SegmentType;
+  condition?: Record<string, unknown>;
+  trackMembership?: boolean;
 }

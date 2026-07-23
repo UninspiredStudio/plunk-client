@@ -1,280 +1,395 @@
+import { PlunkApiError } from "./errors";
 import type {
   Attachment,
+  AttachmentInput,
+  Campaign,
+  CampaignParsed,
+  Contact,
+  ContactData,
+  ContactParsed,
+  ContactUpsertRes,
+  ContactUpsertResParsed,
   CreateCampaignReq,
-  CreateCampaignRes,
   CreateContactReq,
-  CreateContactRes,
-  CreateContactResParsed,
-  DeleteCampaignReq,
-  DeleteCampaignRes,
-  DeleteContactReq,
-  DeleteContactRes,
-  DeleteContactResParsed,
-  GetAllContactsRes,
-  GetAllContactsResParsed,
-  GetContactByIdRes,
-  GetContactByIdResParsed,
-  GetNumberOfContactsRes,
+  CreateSegmentReq,
+  CreateTemplateReq,
+  CursorPage,
+  ListCampaignsParams,
+  ListCampaignsRes,
+  ListCampaignsResParsed,
+  ListContactsParams,
+  ListTemplatesParams,
+  ListTemplatesRes,
+  ListTemplatesResParsed,
+  PlunkClientOptions,
+  PublicEnvelope,
+  Segment,
   SendCampaignReq,
-  SendCampaignRes,
   SendEmailReq,
-  SendEmailReqParsed,
   SendEmailRes,
-  SubscribeContactReq,
-  SubscribeContactRes,
+  SendEmailResParsed,
+  Template,
+  TemplateParsed,
   TrackEventReq,
   TrackEventRes,
-  UnsubscribeContactReq,
-  UnsubscribeContactRes,
-  UpdateCampaignReq,
-  UpdateCampaignRes,
+  TrackEventResParsed,
   UpdateContactReq,
-  UpdateContactRes,
-  UpdateContactResParsed,
+  VerifyEmailReq,
+  VerifyEmailRes,
 } from "./types";
+import { DEFAULT_BASE_URL as DEFAULT_BASE_URL_VALUE } from "./types";
 
-export class PlunkApiClient {
-  #baseUrl: string;
-  #apiKey: string;
+export { PlunkApiError } from "./errors";
+export type * from "./types";
 
-  constructor(baseUrl: string, apiKey: string) {
-    this.#baseUrl = baseUrl;
-    this.#apiKey = apiKey;
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+interface FetchOptions {
+  idempotencyKey?: string;
+  query?: Record<string, string | number | boolean | undefined>;
+}
+
+export class PlunkClient {
+  readonly #baseUrl: string;
+  readonly #apiKey: string;
+  readonly #publicApiKey: string;
+
+  constructor(options: PlunkClientOptions) {
+    this.#baseUrl = options.baseUrl ?? DEFAULT_BASE_URL_VALUE;
+    this.#apiKey = options.apiKey;
+    this.#publicApiKey = options.publicApiKey ?? options.apiKey;
   }
 
-  #fetch = async <Response, Body = any>(
+  #parseDate = (value: string, field: string): Date => {
+    const parsed = Date.parse(value);
+    if (isNaN(parsed)) {
+      throw new Error(`${field} could not be parsed`);
+    }
+    return new Date(parsed);
+  };
+
+  #parseNullableDate = (value: string | null | undefined): Date | null => {
+    if (value == null) return null;
+    return this.#parseDate(value, "scheduledFor");
+  };
+
+  #parseContact = <Data extends ContactData>(
+    contact: Contact<Data>
+  ): ContactParsed<Data> => ({
+    ...contact,
+    createdAt: this.#parseDate(contact.createdAt, "createdAt"),
+    updatedAt: this.#parseDate(contact.updatedAt, "updatedAt"),
+  });
+
+  #parseContactUpsert = <Data extends ContactData>(
+    contact: ContactUpsertRes<Data>
+  ): ContactUpsertResParsed<Data> => ({
+    ...this.#parseContact(contact),
+    _meta: contact._meta,
+  });
+
+  #parseTemplate = (template: Template): TemplateParsed => ({
+    ...template,
+    createdAt: this.#parseDate(template.createdAt, "createdAt"),
+  });
+
+  #parseCampaign = (campaign: Campaign): CampaignParsed => ({
+    ...campaign,
+    scheduledFor: this.#parseNullableDate(campaign.scheduledFor),
+  });
+
+  #fetchWithApiKey = async <Response>(
+    apiKey: string,
     endpoint: string,
-    method: "GET" | "POST" | "PUT" | "DELETE",
-    body?: Body
-  ) => {
+    method: HttpMethod,
+    body?: unknown,
+    options?: FetchOptions
+  ): Promise<Response> => {
     const headers = new Headers();
-    headers.set("Authorization", `Bearer ${this.#apiKey}`);
-    if (body) {
+    headers.set("Authorization", `Bearer ${apiKey}`);
+    if (body !== undefined) {
       headers.set("Content-Type", "application/json");
     }
+    if (options?.idempotencyKey) {
+      headers.set("Idempotency-Key", options.idempotencyKey);
+    }
 
-    const res = await fetch(new URL(endpoint, this.#baseUrl), {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const res = await fetch(
+      new URL(`${endpoint}${this.#buildQuery(options?.query)}`, this.#baseUrl),
+      {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      }
+    );
+
+    if (res.status === 204) {
+      return undefined as Response;
+    }
+
+    const text = await res.text();
+    const parsed = text ? (JSON.parse(text) as unknown) : undefined;
+
     if (!res.ok) {
-      throw new Error(`${res.status} ${res.statusText}`);
-    }
-    let data;
-    if (res.headers.get("Content-Type")?.startsWith("application/json")) {
-      data = await res.json();
-    } else {
-      data = await res.text();
-    }
-    return data as Response;
-  };
-
-  #fileToBase64 = async (file: File) => {
-    return file
-      .arrayBuffer()
-      .then((buffer) => Buffer.from(buffer).toString("base64"));
-  };
-
-  #parseAttachments = async (files: File[]) => {
-    const attachments: Attachment[] = [];
-
-    for (const file of files) {
-      const attachment: Attachment = {
-        filename: file.name,
-        content: await this.#fileToBase64(file),
-        contentType: file.type,
-      };
-      attachments.push(attachment);
+      throw PlunkApiError.fromResponse(parsed, res.status);
     }
 
-    return attachments;
+    return parsed as Response;
   };
 
-  trackEvent = async <Data extends Record<string, string>>(
+  #buildQuery = (
+    query?: Record<string, string | number | boolean | undefined>
+  ): string => {
+    if (!query) return "";
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined) {
+        params.set(key, String(value));
+      }
+    }
+    const serialized = params.toString();
+    return serialized ? `?${serialized}` : "";
+  };
+
+  #fetch = async <Response>(
+    endpoint: string,
+    method: HttpMethod,
+    body?: unknown,
+    options?: FetchOptions
+  ): Promise<Response> => {
+    return this.#fetchWithApiKey<Response>(
+      this.#apiKey,
+      endpoint,
+      method,
+      body,
+      options
+    );
+  };
+
+  #fetchPublic = async <Data>(
+    endpoint: string,
+    method: HttpMethod,
+    body?: unknown,
+    options?: FetchOptions & { apiKey?: string }
+  ): Promise<Data> => {
+    const envelope = await this.#fetchWithApiKey<PublicEnvelope<Data>>(
+      options?.apiKey ?? this.#apiKey,
+      endpoint,
+      method,
+      body,
+      options
+    );
+    return envelope.data;
+  };
+
+  #fileToBase64 = async (file: File): Promise<string> => {
+    const buffer = await file.arrayBuffer();
+    return Buffer.from(buffer).toString("base64");
+  };
+
+  #parseAttachments = async (
+    attachments: AttachmentInput[]
+  ): Promise<Attachment[]> => {
+    const parsed: Attachment[] = [];
+
+    for (const attachment of attachments) {
+      if (attachment instanceof File) {
+        parsed.push({
+          filename: attachment.name,
+          content: await this.#fileToBase64(attachment),
+          contentType: attachment.type || "application/octet-stream",
+        });
+      } else {
+        parsed.push(attachment);
+      }
+    }
+
+    return parsed;
+  };
+
+  // --- Public API ---
+
+  sendEmail = async <Data extends ContactData = ContactData>(
+    req: SendEmailReq<Data>
+  ): Promise<SendEmailResParsed> => {
+    const { idempotencyKey, attachments, ...body } = req;
+    const data = await this.#fetchPublic<SendEmailRes>("/v1/send", "POST", {
+      ...body,
+      attachments: attachments
+        ? await this.#parseAttachments(attachments)
+        : undefined,
+    }, { idempotencyKey });
+
+    return {
+      ...data,
+      timestamp: this.#parseDate(data.timestamp, "timestamp"),
+    };
+  };
+
+  trackEvent = async <Data extends ContactData = ContactData>(
     req: TrackEventReq<Data>
-  ): Promise<TrackEventRes> => {
-    const data = await this.#fetch<TrackEventRes, TrackEventReq<Data>>(
+  ): Promise<TrackEventResParsed> => {
+    const { idempotencyKey, ...body } = req;
+    const data = await this.#fetchPublic<TrackEventRes>(
       "/v1/track",
+      "POST",
+      body,
+      { idempotencyKey, apiKey: this.#publicApiKey }
+    );
+
+    return {
+      ...data,
+      timestamp: this.#parseDate(data.timestamp, "timestamp"),
+    };
+  };
+
+  verifyEmail = async (req: VerifyEmailReq): Promise<VerifyEmailRes> => {
+    return this.#fetchPublic<VerifyEmailRes>("/v1/verify", "POST", req);
+  };
+
+  // --- Contacts ---
+
+  listContacts = async <Data extends ContactData = ContactData>(
+    params?: ListContactsParams
+  ): Promise<CursorPage<ContactParsed<Data>>> => {
+    const page = await this.#fetch<CursorPage<Contact<Data>>>(
+      "/contacts",
+      "GET",
+      undefined,
+      { query: params as Record<string, string | number | boolean | undefined> }
+    );
+
+    return {
+      ...page,
+      data: page.data.map((contact) => this.#parseContact(contact)),
+    };
+  };
+
+  iterateContacts = async function* <Data extends ContactData = ContactData>(
+    this: PlunkClient,
+    params?: Omit<ListContactsParams, "cursor">
+  ): AsyncGenerator<ContactParsed<Data>> {
+    let cursor: string | undefined;
+
+    do {
+      const page = await this.listContacts<Data>({ ...params, cursor });
+      for (const contact of page.data) {
+        yield contact;
+      }
+      cursor = page.hasMore && page.cursor ? page.cursor : undefined;
+    } while (cursor);
+  };
+
+  createContact = async <Data extends ContactData = ContactData>(
+    req: CreateContactReq<Data>
+  ): Promise<ContactUpsertResParsed<Data>> => {
+    const contact = await this.#fetch<ContactUpsertRes<Data>>(
+      "/contacts",
       "POST",
       req
     );
-    return data;
+    return this.#parseContactUpsert(contact);
   };
 
-  sendEmail = async (req: SendEmailReq): Promise<SendEmailRes> => {
-    const data = await this.#fetch<SendEmailRes, SendEmailReqParsed>(
-      "/v1/send",
-      "POST",
-      {
-        ...req,
-        attachments: req.attachments
-          ? await this.#parseAttachments(req.attachments)
-          : undefined,
-      }
+  getContact = async <Data extends ContactData = ContactData>(
+    id: string
+  ): Promise<ContactParsed<Data>> => {
+    const contact = await this.#fetch<Contact<Data>>(
+      `/contacts/${id}`,
+      "GET"
     );
-    return data;
+    return this.#parseContact(contact);
   };
 
-  sendCampaign = async (
-    id: SendCampaignReq["id"],
-    options?: Omit<SendCampaignReq, "id">
-  ): Promise<void> => {
-    await this.#fetch<SendCampaignRes, SendCampaignReq>(
-      `/v1/campaigns/send`,
-      "POST",
-      {
-        id,
-        live: options?.live ?? false,
-        delay: options?.delay ?? 0,
-      }
+  updateContact = async <Data extends ContactData = ContactData>(
+    id: string,
+    req: UpdateContactReq<Data>
+  ): Promise<ContactParsed<Data>> => {
+    const contact = await this.#fetch<Contact<Data>>(
+      `/contacts/${id}`,
+      "PATCH",
+      req
     );
+    return this.#parseContact(contact);
+  };
+
+  deleteContact = async (id: string): Promise<void> => {
+    await this.#fetch<void>(`/contacts/${id}`, "DELETE");
+  };
+
+  // --- Templates ---
+
+  listTemplates = async (
+    params?: ListTemplatesParams
+  ): Promise<ListTemplatesResParsed> => {
+    const page = await this.#fetch<ListTemplatesRes>(
+      "/templates",
+      "GET",
+      undefined,
+      { query: params as Record<string, string | number | boolean | undefined> }
+    );
+
+    return {
+      ...page,
+      data: page.data.map((template) => this.#parseTemplate(template)),
+    };
+  };
+
+  createTemplate = async (
+    req: CreateTemplateReq
+  ): Promise<TemplateParsed> => {
+    const template = await this.#fetch<Template>("/templates", "POST", req);
+    return this.#parseTemplate(template);
+  };
+
+  // --- Campaigns ---
+
+  listCampaigns = async (
+    params?: ListCampaignsParams
+  ): Promise<ListCampaignsResParsed> => {
+    const page = await this.#fetch<ListCampaignsRes>(
+      "/campaigns",
+      "GET",
+      undefined,
+      { query: params as Record<string, string | number | boolean | undefined> }
+    );
+
+    return {
+      ...page,
+      data: page.data.map((campaign) => this.#parseCampaign(campaign)),
+    };
   };
 
   createCampaign = async (
     req: CreateCampaignReq
-  ): Promise<CreateCampaignRes> => {
-    const data = await this.#fetch<CreateCampaignRes, CreateCampaignReq>(
-      "/v1/campaigns",
+  ): Promise<CampaignParsed> => {
+    const campaign = await this.#fetchPublic<Campaign>(
+      "/campaigns",
       "POST",
       req
     );
-    return data;
+    return this.#parseCampaign(campaign);
   };
 
-  updateCampaign = async (
-    id: UpdateCampaignReq["id"],
-    body: Omit<UpdateCampaignReq, "id">
-  ): Promise<UpdateCampaignRes> => {
-    const data = await this.#fetch<UpdateCampaignRes, UpdateCampaignReq>(
-      `/v1/campaigns`,
-      "PUT",
-      {
-        id,
-        ...body,
-      }
-    );
-    return data;
+  sendCampaign = async (
+    id: string,
+    req?: SendCampaignReq
+  ): Promise<void> => {
+    await this.#fetch<void>(`/campaigns/${id}/send`, "POST", req ?? {});
   };
 
-  deleteCampaign = async (
-    id: DeleteCampaignReq["id"]
-  ): Promise<DeleteCampaignRes> => {
-    const data = await this.#fetch<DeleteCampaignRes, DeleteCampaignReq>(
-      `/v1/campaigns/${id}`,
-      "DELETE",
-      { id }
-    );
-    return data;
+  // --- Segments ---
+
+  listSegments = async (): Promise<Segment[]> => {
+    return this.#fetch<Segment[]>("/segments", "GET");
   };
 
-  getContactById = async <Data extends Record<string, string>>(
-    id: string
-  ): Promise<GetContactByIdResParsed<Data>> => {
-    const data = await this.#fetch<GetContactByIdRes>(
-      `/v1/contacts/${id}`,
-      "GET"
-    );
-    return {
-      ...data,
-      data: JSON.parse(data.data),
-    };
-  };
-
-  getAllContacts = async <Data extends Record<string, string>>(): Promise<
-    GetAllContactsResParsed<Data>
-  > => {
-    const data = await this.#fetch<GetAllContactsRes>("/v1/contacts", "GET");
-    return data.map((contact) => {
-      return {
-        ...contact,
-        data: JSON.parse(contact.data) as Data,
-      };
-    });
-  };
-
-  getNumberOfContacts = async (): Promise<GetNumberOfContactsRes> => {
-    const data = await this.#fetch<GetNumberOfContactsRes>(
-      "/v1/contacts/count",
-      "GET"
-    );
-    return data;
-  };
-
-  createContact = async <
-    Data extends Record<string, string> = Record<string, string>,
-  >(
-    req: CreateContactReq<Data>
-  ): Promise<CreateContactResParsed<Data>> => {
-    const data = await this.#fetch<CreateContactRes>(
-      "/v1/contacts",
-      "POST",
-      req
-    );
-
-    return {
-      ...data,
-      data: JSON.parse(data.data) as Data,
-    };
-  };
-
-  subscribeContact = async (
-    req: SubscribeContactReq
-  ): Promise<SubscribeContactRes> => {
-    const data = await this.#fetch<SubscribeContactRes>(
-      "/v1/contacts/subscribe",
-      "POST",
-      req
-    );
-    return data;
-  };
-
-  unsubscribeContact = async (
-    req: UnsubscribeContactReq
-  ): Promise<UnsubscribeContactRes> => {
-    const data = await this.#fetch<UnsubscribeContactRes>(
-      "/v1/contacts/unsubscribe",
-      "POST",
-      req
-    );
-    return data;
-  };
-
-  updateContact = async <
-    Data extends Record<string, string> = Record<string, string>,
-  >(
-    req: UpdateContactReq<Data>
-  ): Promise<UpdateContactResParsed<Data>> => {
-    const data = await this.#fetch<UpdateContactRes>(
-      "/v1/contacts",
-      "PUT",
-      req
-    );
-
-    return {
-      ...data,
-      data: JSON.parse(data.data) as Data,
-    };
-  };
-
-  deleteContact = async <
-    Data extends Record<string, string> = Record<string, string>,
-  >(
-    req: DeleteContactReq
-  ): Promise<DeleteContactResParsed<Data>> => {
-    const data = await this.#fetch<DeleteContactRes>(
-      "/v1/contacts",
-      "DELETE",
-      req
-    );
-
-    return {
-      ...data,
-      data: JSON.parse(data.data) as Data,
-    };
+  createSegment = async (req: CreateSegmentReq): Promise<Segment> => {
+    return this.#fetch<Segment>("/segments", "POST", req);
   };
 }
 
-export default PlunkApiClient;
+/** @deprecated Use `PlunkClient` instead. */
+export const PlunkApiClient = PlunkClient;
 
-export type * from "./types";
+export default PlunkClient;
